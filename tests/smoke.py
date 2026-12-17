@@ -2246,6 +2246,24 @@ class SmokeRunner:
         assert len(current_rows) == 1, f"Expected 1 highlighted row, found {len(current_rows)}"
         assert "Beta Agent" in text_content(current_rows[0]), f"Active row title mismatch: {current_rows[0]}"
 
+    def test_session_heading_and_picker(self):
+        """Round-trip between the two fixture sessions without selecting an agent."""
+        state = self.inspect_sdk_state()
+        host = state["current_host"]["name"]
+        beta = next(s["id"] for s in state["sessions"] if s["name"] == self.beta_session_name)
+        heading = next(node for node in self.visible(".agent-nav-session")
+                       if text_content(node) in (self.beta_session_name, f"{host} / {self.beta_session_name}"))
+        self.click_element(heading, token="agent-nav-session")
+        self.wait_until(lambda: self.inspect_sdk_state()["current_session"] == beta,
+                        "Clicking the session heading did not switch to Beta")
+
+        self.ctl("plugins", "run", "plugin.agent-nav.sessions")
+        self.ctl("type", f"{host} / {self.alpha_session_name}")
+        assert self.ctl("state")["picker"]["rows"] == 1, "Expected one host-qualified match"
+        self.ctl("picker", "enter")
+        self.wait_until(lambda: self.inspect_sdk_state()["current_session"] == state["current_session"],
+                        "Session picker did not return to Alpha")
+
     def test_real_pointer_click_jump(self):
         # Currently in Beta session. Locate row for Alpha Main in Alpha session
         rows = self.nav_rows()
@@ -3493,6 +3511,7 @@ class SmokeRunner:
         self.test_real_pointer_click_jump()
         if self.click_only:
             return False
+        self.test_session_heading_and_picker()
         self.test_tab_groups_and_minimap()
         self.test_spatial_order_and_map_motion()
         self.test_map_click_position_and_spacing()

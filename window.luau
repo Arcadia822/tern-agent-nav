@@ -1838,6 +1838,25 @@ local function localHost(cx: WindowCx): boolean
 	return cx.hosts:current().kind == "local"
 end
 
+-- Count only hosts contributing sessions, not disconnected entries in the host list.
+local function session_hosts(cx: WindowCx): ({ [number]: string }, boolean)
+	local names: { [number]: string } = {}
+	local count = 0
+	for _, host in cx.hosts:list() do
+		if #host.sessions > 0 then
+			count += 1
+			for _, sid in host.sessions do
+				names[sid] = host.name
+			end
+		end
+	end
+	return names, count > 1
+end
+
+local function session_label(host: string?, name: string): string
+	return if host then host .. " / " .. name else name
+end
+
 --------------------------------------------------------------------------------
 -- View
 --------------------------------------------------------------------------------
@@ -2263,6 +2282,15 @@ local function pick_key(session: number, harness_id: string): string
 end
 
 local ACTIONS: { [string]: Action } = {
+	session = {
+		pattern = "^(%d+)$",
+		run = function(cx, session)
+			menu = nil
+			displayMenu = false
+			cx.sessions:switch(session)
+			return true
+		end,
+	},
 	goto = {
 		pattern = "^(%d+):(%d+)$",
 		run = function(cx, session, arg)
@@ -2411,7 +2439,14 @@ end
 
 
 local function session_header(session: number, name: string, firstmate: boolean): Node
-	local children: { Node } = { ui.el("div", { class = "agent-nav-session", text = name }) }
+	local action = string.format("session:%.0f", session)
+	local children: { Node } = { ui.el("button", {
+		key = action,
+		actions = { click = action },
+		class = "agent-nav-session",
+		attrs = { title = name },
+		text = name,
+	}) }
 	if firstmate then
 		table.insert(children, ui.el("span", {
 			class = "agent-nav-indicator",
@@ -2923,21 +2958,17 @@ local function build_view(cx: WindowCx): Node
 		tab_to_session[t.id] = t.session
 		tabs_by_id[t.id] = t
 	end
-	for _, s in cx.session:sessions() do
-		local position = 0
-		for _, id in s.tabs do
-			position += 1
+	local hosts, multi_host = session_hosts(cx)
+	local sessions = cx.session:sessions()
+	local session_groups: { [number]: { AgentRow } } = {}
+	for _, s in sessions do
+		for position, id in s.tabs do
 			order_of_tab[id] = position
 		end
+		session_groups[s.id] = {}
 	end
 
 	local panes = cx.session:panes()
-	local session_groups: { [number]: { name: string, first_tab: number?, rows: { AgentRow } } } = {}
-	local session_order: { number } = {}
-	for _, s in cx.session:sessions() do
-		session_groups[s.id] = { name = s.name, first_tab = s.tabs[1], rows = {} }
-		table.insert(session_order, s.id)
-	end
 
 	for _, p in panes do
 		if p.focused == true and p.pane ~= slotPane then
@@ -2986,7 +3017,7 @@ local function build_view(cx: WindowCx): Node
 			local badge: Badge = if icon ~= ""
 				then { kind = "icon", name = icon }
 				else { kind = "letter", text = letter_of(title) }
-			table.insert(group.rows, {
+			table.insert(group, {
 				pane = p.pane,
 				session = sid,
 				tab = p.tab,
@@ -3001,17 +3032,19 @@ local function build_view(cx: WindowCx): Node
 	local menu_drawn = false
 	local css: { string } = {}
 	local sections: { Node } = {}
-	for _, sid in session_order do
-		local g = session_groups[sid]
-		if #g.rows > 0 then
-			local rows: { Node } = { session_header(sid, g.name, firstmate_session(cx, g.first_tab, panes)) }
+	for _, session in sessions do
+		local sid = session.id
+		local agents = session_groups[sid]
+		if #agents > 0 or multi_host then
+			local name = if multi_host then session_label(hosts[sid], session.name) else session.name
+			local rows: { Node } = { session_header(sid, name, firstmate_session(cx, session.tabs[1], panes)) }
 			if menu and menu.session == sid then
 				table.insert(rows, menu_node(menu))
 				menu_drawn = true
 			end
 			local buckets: { [number]: { AgentRow } } = {}
 			local tab_ids: { number } = {}
-			for _, ag in g.rows do
+			for _, ag in agents do
 				local tab = ag.tab
 				if tab then
 					local bucket = buckets[tab]
@@ -3054,7 +3087,7 @@ local function build_view(cx: WindowCx): Node
 					content = plain
 				end
 			end
-			if grouped then
+			if grouped and #content > 0 then
 				table.insert(rows, ui.el("div", { class = "agent-nav-tabs" }, content))
 			else
 				for _, row in content do
@@ -3242,6 +3275,41 @@ end
 --------------------------------------------------------------------------------
 -- Commands & Events
 --------------------------------------------------------------------------------
+
+-- Unlike the local canvas, window commands are reachable from remote tabs too.
+tern.command({
+	id = "sessions",
+	title = "Agent Nav: Switch session across hosts",
+	run = function(cx)
+		local hosts = session_hosts(cx)
+		local items: { PickItem } = {}
+		for _, session in cx.sessions:list() do
+			table.insert(items, {
+				label = session_label(hosts[session.id], session.name),
+				detail = if session.tabs == 1 then "1 tab" else tostring(session.tabs) .. " tabs",
+				current = session.current,
+				session = session.id,
+			})
+		end
+		if #items == 0 then
+			cx:toast("info", "No sessions available")
+			return
+		end
+		cx:pick({ items = items, placeholder = "Find host or session", action = "switch" }):next(function(item, _err, window)
+			if not item or not window then
+				return
+			end
+			-- The host may have disconnected while the picker was open.
+			for _, session in window.sessions:list() do
+				if session.id == item.session then
+					window.sessions:switch(session.id)
+					return
+				end
+			end
+			window:toast("info", "That session is no longer available")
+		end)
+	end,
+})
 
 tern.command({
 	id = "toggle",
