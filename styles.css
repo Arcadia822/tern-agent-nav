@@ -154,9 +154,17 @@
 .agent-nav-mode-note { font-size: 11px; line-height: 1.3; color: var(--t3); }
 .agent-nav-mode-switch.is-disabled { opacity: 0.45; cursor: default; }
 
-/* Tern session name: as written, fainter than any agent title. */
 .agent-nav-session {
+    display: block;
+    height: auto;
     padding: 4px 12px;
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+    box-shadow: none;
+    text-align: left;
+    line-height: 1.4;
     font-size: 12px;
     font-weight: 500;
     color: var(--t2);
@@ -164,6 +172,11 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+}
+
+.agent-nav-session:hover, .agent-nav-session:focus-visible {
+    opacity: 1;
+    background: var(--l1);
 }
 
 .agent-nav-agent {
